@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Foundation
 
 enum TrainingSampleStore {
     static func save(_ image: UIImage, folderName: String = "TrainingSamples") throws -> URL {
@@ -13,6 +14,64 @@ enum TrainingSampleStore {
         }
         try data.write(to: fileURL, options: .atomic)
         return fileURL
+    }
+}
+
+enum AppEnvironment {
+    // Replace with the Mac's LAN IP when testing on a physical iPhone.
+    static let trainingAPIBaseURL = URL(string: "http://127.0.0.1:8000")!
+}
+
+struct TrainingUploadClient {
+    let baseURL: URL = AppEnvironment.trainingAPIBaseURL
+
+    func upload(
+        imageURL: URL,
+        taskID: String,
+        sku: String,
+        collectionType: String
+    ) async throws {
+        let boundary = "Boundary-\(UUID().uuidString)"
+        var request = URLRequest(url: baseURL.appendingPathComponent("v1/training-samples/upload"))
+        request.httpMethod = "POST"
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        let imageData = try Data(contentsOf: imageURL)
+        request.httpBody = multipartBody(
+            imageData: imageData,
+            boundary: boundary,
+            taskID: taskID,
+            sku: sku,
+            collectionType: collectionType
+        )
+        let (_, response) = try await URLSession.shared.data(for: request)
+        guard let httpResponse = response as? HTTPURLResponse, (200..<300).contains(httpResponse.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+    }
+
+    private func multipartBody(
+        imageData: Data,
+        boundary: String,
+        taskID: String,
+        sku: String,
+        collectionType: String
+    ) -> Data {
+        var body = Data()
+        func append(_ value: String) { body.append(value.data(using: .utf8)!) }
+        func field(_ name: String, _ value: String) {
+            append("--\(boundary)\r\n")
+            append("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n")
+            append("\(value)\r\n")
+        }
+        field("task_id", taskID)
+        field("sku", sku)
+        field("collection_type", collectionType)
+        append("--\(boundary)\r\n")
+        append("Content-Disposition: form-data; name=\"image\"; filename=\"sample.jpg\"\r\n")
+        append("Content-Type: image/jpeg\r\n\r\n")
+        body.append(imageData)
+        append("\r\n--\(boundary)--\r\n")
+        return body
     }
 }
 
@@ -325,8 +384,16 @@ struct CaptureTrainingView: View {
         .sheet(isPresented: $showsCamera) {
             CameraCaptureView { image in
                 do {
-                    _ = try TrainingSampleStore.save(image)
+                    let savedURL = try TrainingSampleStore.save(image)
                     capturedCount += 1
+                    Task {
+                        try? await TrainingUploadClient().upload(
+                            imageURL: savedURL,
+                            taskID: "demo-task",
+                            sku: draft.sku,
+                            collectionType: draft.collectionType.rawValue
+                        )
+                    }
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                         showsSavedToast = true
                     }
