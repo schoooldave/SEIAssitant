@@ -61,3 +61,22 @@ xcodebuild \
 - API 上传：新增 `TrainingDataAPI`
 - 图片本地队列：新增 SwiftData 模型
 - 端侧识别：将 YOLO 导出为 Core ML 后接入 Vision
+
+## 本地训练图片上传服务
+
+仓库包含 `backend/` 下的最小 FastAPI 服务，用于接收管理员采集的训练样本。
+
+```bash
+cd backend
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn main:app --reload --host 0.0.0.0 --port 8000
+```
+
+接口：
+
+- `GET /health`
+- `POST /v1/training-samples/upload`
+
+上传接口使用 multipart 字段：`image`、`task_id`、`sku`、`collection_type`。
