@@ -10,6 +10,10 @@ xcuserdata/
 .swiftpm/
 Package.resolved
 
+# Python
+__pycache__/
+*.pyc
+
 # Generated archives and local reports
 *.xcarchive
 *.ipa
