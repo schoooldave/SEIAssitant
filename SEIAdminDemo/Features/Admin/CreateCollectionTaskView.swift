@@ -1,4 +1,20 @@
 import SwiftUI
+import UIKit
+
+enum TrainingSampleStore {
+    static func save(_ image: UIImage, folderName: String = "TrainingSamples") throws -> URL {
+        let fileManager = FileManager.default
+        let folder = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(folderName, isDirectory: true)
+        try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+        let fileURL = folder.appendingPathComponent("sample-\(UUID().uuidString).jpg")
+        guard let data = image.jpegData(compressionQuality: 0.88) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        try data.write(to: fileURL, options: .atomic)
+        return fileURL
+    }
+}
 
 struct CreateCollectionTaskView: View {
     @State private var draft = CollectionTaskDraft()
@@ -238,6 +254,8 @@ struct CaptureTrainingView: View {
     let draft: CollectionTaskDraft
     @State private var capturedCount = 0
     @State private var showsSavedToast = false
+    @State private var showsCamera = false
+    @State private var saveError: String?
 
     private var progress: Double {
         min(Double(capturedCount) / Double(draft.targetCount), 1)
@@ -304,6 +322,30 @@ struct CaptureTrainingView: View {
         .navigationTitle("采集样本")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarColorScheme(.dark, for: .navigationBar)
+        .sheet(isPresented: $showsCamera) {
+            CameraCaptureView { image in
+                do {
+                    _ = try TrainingSampleStore.save(image)
+                    capturedCount += 1
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                        showsSavedToast = true
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                        withAnimation { showsSavedToast = false }
+                    }
+                } catch {
+                    saveError = "照片保存失败，请重试。"
+                }
+            }
+        }
+        .alert("无法保存样本", isPresented: Binding(
+            get: { saveError != nil },
+            set: { if !$0 { saveError = nil } }
+        )) {
+            Button("知道了", role: .cancel) { saveError = nil }
+        } message: {
+            Text(saveError ?? "")
+        }
     }
 
     private var captureControls: some View {
@@ -319,13 +361,7 @@ struct CaptureTrainingView: View {
             Spacer()
             Button {
                 guard capturedCount < draft.targetCount else { return }
-                capturedCount += 1
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                    showsSavedToast = true
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
-                    withAnimation { showsSavedToast = false }
-                }
+                showsCamera = true
             } label: {
                 ZStack {
                     Circle().stroke(.white.opacity(0.9), lineWidth: 4)
@@ -336,5 +372,42 @@ struct CaptureTrainingView: View {
             .accessibilityLabel("拍摄并保存样本")
         }
         .padding(.horizontal, 20)
+    }
+}
+
+struct CameraCaptureView: UIViewControllerRepresentable {
+    let onCapture: (UIImage) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.cameraCaptureMode = .photo
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
+
+    final class Coordinator: NSObject, UINavigationControllerDelegate, UIImagePickerControllerDelegate {
+        let parent: CameraCaptureView
+
+        init(_ parent: CameraCaptureView) { self.parent = parent }
+
+        func imagePickerController(
+            _ picker: UIImagePickerController,
+            didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
+        ) {
+            if let image = info[.originalImage] as? UIImage {
+                parent.onCapture(image)
+            }
+            parent.dismiss()
+        }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            parent.dismiss()
+        }
     }
 }
